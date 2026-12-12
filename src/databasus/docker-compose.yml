@@ -1,0 +1,160 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Databasus v3.79.0 backs up your
+    # databases (PostgreSQL, MySQL,
+    # MariaDB and MongoDB) on a
+    # schedule, encrypts the backup
+    # files, and stores them locally
+    # or in storage you configure.
+    # Packaged unmodified from the
+    # upstream project's Docker Hub
+    # image databasus/databasus:
+    # v3.79.0, version-pinned for
+    # amd64 and arm64 (verified from
+    # the Docker Hub API), not
+    # latest. Licence: Apache-2.0
+    # (upstream LICENSE bundled
+    # verbatim as
+    # upstream-LICENSE.txt).
+    # Databasus is a trademark of
+    # Rostislav Dugin; the name is
+    # used here only to identify the
+    # original project, and the icon
+    # is an original drawing, not
+    # the upstream logo. No
+    # affiliation or endorsement is
+    # claimed.
+    image: databasus/databasus:v3.79.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # One mount: the app data folder
+    # is /databasus-data in the
+    # container. It holds the
+    # embedded PostgreSQL metadata
+    # database (pgdata), the master
+    # encryption key (secret.key,
+    # mode 600), local backups,
+    # logs and temporary files, so
+    # everything this app owns
+    # stays in this one folder.
+    # Privacy: deleting the app data
+    # folder deletes the accounts,
+    # settings, key and local
+    # backups together. Keep a copy
+    # of secret.key somewhere safe
+    # away from the NAS: without
+    # that key, neither the
+    # Databasus self-backup nor
+    # your encrypted database
+    # backups can be decrypted.
+    # Local backups also fill this
+    # folder, so watch its size or
+    # configure external storage.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/databasus-data
+    # Web UI: <NAS>:18639/ (4005
+    # inside the container). No
+    # other port is published; the
+    # embedded PostgreSQL listens
+    # on loopback inside the
+    # container only.
+    # Authentication, verified
+    # live: there is no fixed or
+    # default account. The first
+    # account you sign up with
+    # administers the instance, and
+    # self-registration is closed
+    # by default
+    # (isAllowExternalRegistrations
+    # is false on a fresh install;
+    # a second sign-up is refused
+    # with HTTP 403), so create
+    # your administrator account
+    # immediately after installing,
+    # before anyone else on the
+    # network can claim it. Further
+    # users join by invitation
+    # unless you deliberately open
+    # registration in Databasus
+    # settings. The connection is
+    # unencrypted HTTP, so use it
+    # only on a trusted LAN and
+    # never publish port 18639
+    # directly to the internet:
+    # this app holds credentials
+    # for every database and
+    # storage you connect to it.
+    ports:
+      - "18639:4005"
+    # No secret is written in this
+    # file; the embedded database
+    # password and the master key
+    # are generated per
+    # installation inside the app
+    # data folder. Third-party API
+    # disclosure: anonymous usage
+    # telemetry is disabled below
+    # (IS_DISABLE_ANONYMOUS_
+    # TELEMETRY=true; upstream
+    # enables it by default). The
+    # web UI itself asks the GitHub
+    # API from your browser for the
+    # latest Databasus release and
+    # star count. Everything else
+    # connects only where you tell
+    # it to: the databases you back
+    # up, the storages you choose
+    # (S3, Azure Blob, FTP/SFTP and
+    # similar, which receive the
+    # encrypted backup files and a
+    # copy of the Databasus
+    # metadata), and the notifiers
+    # you configure (email,
+    # Telegram, Slack, Discord,
+    # Teams, Mattermost or
+    # webhooks, which receive
+    # backup status messages).
+    # Optional Google/GitHub
+    # sign-in, SMTP and captcha are
+    # not configured in this
+    # package.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - IS_DISABLE_ANONYMOUS_TELEMETRY=true
+    # user: "0:0" is only the
+    # starting point the upstream
+    # entrypoint requires: it fixes
+    # ownership of the data folder,
+    # then re-executes itself as
+    # the unprivileged databasus
+    # user (uid/gid 999, or the
+    # owner of the mounted data
+    # folder) through gosu, and
+    # both Databasus and its
+    # embedded PostgreSQL run as
+    # that user, never as root
+    # (verified live). No
+    # privileged mode and no extra
+    # capabilities are needed.
+    user: "0:0"
+    # Healthcheck: the upstream
+    # image ships no curl or wget,
+    # so its own binary probes the
+    # local /api/v1/system/version
+    # endpoint; the same real probe
+    # is declared here (verified
+    # live: exit 0 while serving,
+    # exit 1 with no server).
+    healthcheck:
+      test: ["CMD", "databasus", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18639
+    protocol: http
