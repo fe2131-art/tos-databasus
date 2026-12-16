@@ -123,22 +123,68 @@ services:
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - IS_DISABLE_ANONYMOUS_TELEMETRY=true
-    # user: "0:0" is only the
-    # starting point the upstream
-    # entrypoint requires: it fixes
-    # ownership of the data folder,
-    # then re-executes itself as
-    # the unprivileged databasus
-    # user (uid/gid 999, or the
-    # owner of the mounted data
-    # folder) through gosu, and
-    # both Databasus and its
+    # Runs as the unprivileged
+    # databasus user (uid/gid 999)
+    # from the start. The wrapper
+    # entrypoint below reproduces
+    # the upstream storage checks
+    # directly as uid 999 and then
+    # execs the upstream entrypoint
+    # with --as-databasus, skipping
+    # its root phase (frontend
+    # runtime config generation and
+    # the gosu re-exec). The
+    # generated runtime config
+    # values are all empty in this
+    # package, so the frontend
+    # falls back to its defaults.
+    # Both Databasus and its
     # embedded PostgreSQL run as
-    # that user, never as root
+    # uid 999, never as root
     # (verified live). No
     # privileged mode and no extra
     # capabilities are needed.
-    user: "0:0"
+    user: "999:999"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /databasus-data /databasus-data/pgdata /databasus-data/temp /databasus-data/backups
+        for f in /databasus-data/secret.key /databasus-data/instance.json /databasus-data/databasus.log; do
+          if [ -e "$$f" ]; then
+            if ! test -r "$$f" || ! tee -a "$$f" </dev/null >/dev/null 2>&1; then
+              echo "[entrypoint] Databasus cannot read and open $$f for writing as UID 999" >&2
+              exit 1
+            fi
+          fi
+        done
+        if [ -d /databasus-data/backups/wal-queue ]; then
+          if ! find /databasus-data/backups/wal-queue -type d -print0 >/dev/null 2>&1; then
+            echo '[entrypoint] Databasus cannot traverse the WAL queue' >&2
+            exit 1
+          fi
+          if ! find /databasus-data/backups/wal-queue -type f -print0 >/dev/null 2>&1; then
+            echo '[entrypoint] Databasus cannot traverse the WAL queue files' >&2
+            exit 1
+          fi
+        fi
+        for d in /databasus-data /databasus-data/pgdata; do
+          probe="$$d/.databasus-required-write-check-$$$$-$$RANDOM"
+          if ! printf '%s' 'service-check' | tee "$$probe" >/dev/null 2>&1; then
+            rm -f "$$probe" 2>/dev/null || true
+            echo "[entrypoint] Databasus cannot write to $$d as UID 999" >&2
+            exit 1
+          fi
+          if ! grep -qx 'service-check' "$$probe" 2>/dev/null; then
+            rm -f "$$probe" 2>/dev/null || true
+            echo "[entrypoint] Databasus cannot read back a file in $$d" >&2
+            exit 1
+          fi
+          rm -f "$$probe"
+        done
+        /app/main --test-storage
+        exec /app/start.sh --as-databasus
     # Healthcheck: the upstream
     # image ships no curl or wget,
     # so its own binary probes the
